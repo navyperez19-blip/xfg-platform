@@ -575,6 +575,15 @@ export default function AgentPortalPage() {
             <div style={{ background: '#F0FFF4', border: '1px solid #A8D5B5', borderRadius: '10px', padding: '16px', marginBottom: '20px' }}>
               <p style={{ color: '#2D6A4F', fontSize: '14px', fontWeight: '600' }}>✓ Once you receive your license, click the button below to proceed to contracting.</p>
             </div>
+            <div style={{ background: '#FFF8E1', border: '1px solid #F59E0B', borderRadius: '10px', padding: '16px', marginBottom: '20px' }}>
+              <p style={{ color: '#92400E', fontSize: '14px', fontWeight: '600', marginBottom: '6px' }}>⚠️ State-Specific Requirements</p>
+              <p style={{ color: '#92400E', fontSize: '14px', lineHeight: '1.6' }}>
+                Before proceeding, make sure you have followed all requirements and recommendations
+                specific to your state. Some states require additional steps after passing your exam —
+                such as background checks, fingerprinting clearance, or continuing education confirmations.
+                Check with your state&apos;s Department of Insurance if you&apos;re unsure.
+              </p>
+            </div>
             <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
               {currentStep > 0 && (
                 <button onClick={goBack} disabled={saving} style={{ flex: 1, background: '#FFFFFF', border: '1px solid #DDD9D2', color: '#6B6966', borderRadius: '10px', padding: '16px', fontSize: '16px', fontWeight: '600', cursor: 'pointer', fontFamily: 'Inter, sans-serif' }}>← Back</button>

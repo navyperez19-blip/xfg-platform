@@ -1,12 +1,22 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 
-const CARRIERS = ['Ethos', 'Americo', 'Mutual of Omaha', 'MOO', 'AIG', 'Core Bridge', 'Corebridge', 'Core', 'Aflac', 'Transamerica', 'UHL', 'AHL']
+const CARRIERS = [
+  'Ethos', 'Americo', 'Mutual of Omaha', 'MOO', 'MoO',
+  'AIG', 'Core Bridge', 'Corebridge', 'Corebridge Financial',
+  'Aflac', 'Transamerica', 'UHL', 'AHL',
+  'National Life Group', 'NLG', 'National Life',
+  'Instabrain', 'Foresters', 'American National', 'ANICO',
+  'Inst Brain', 'Insta Brain', 'InstaBrain'
+]
 const GUILD_ID = '1497790255238086787'
 
 function normalizeCarrier(carrier: string): string {
-  if (carrier === 'MOO') return 'Mutual of Omaha'
-  if (carrier === 'Core Bridge' || carrier === 'Corebridge' || carrier === 'Core') return 'Corebridge'
+  if (carrier === 'MOO' || carrier === 'MoO') return 'Mutual of Omaha'
+  if (['Core Bridge', 'Corebridge', 'Corebridge Financial', 'Core'].includes(carrier)) return 'Corebridge'
+  if (carrier === 'NLG' || carrier === 'National Life') return 'National Life Group'
+  if (carrier === 'ANICO') return 'American National'
+  if (carrier.toLowerCase().replace(/\s+/g, '') === 'instabrain') return 'Instabrain'
   return carrier
 }
 
@@ -113,7 +123,23 @@ export async function GET(request: Request) {
       }
       if (!foundCarrier) continue
 
-      const numMatch = content.match(/\$?([\d,]+(?:\.\d+)?)/)
+      const contentWithoutMentions = content.replace(/<@[!&]?\d+>/g, '')
+
+      // First priority: find a $-prefixed number
+      let numMatch = contentWithoutMentions.match(/\$([\d,]+(?:\.\d+)?)/)
+
+      // Second priority: find any number >= 100 (avoids grabbing policy counts like "2" or "3")
+      if (!numMatch) {
+        const allNums = [...contentWithoutMentions.matchAll(/\b([\d,]+(?:\.\d+)?)\b/g)]
+        const validAmounts = allNums
+          .map(m => ({ str: m[1], val: parseFloat(m[1].replace(/,/g, '')) }))
+          .filter(n => n.val >= 100)
+        if (validAmounts.length > 0) {
+          const best = validAmounts.reduce((a, b) => b.val > a.val ? b : a)
+          numMatch = [null, best.str] as any
+        }
+      }
+
       if (!numMatch) continue
       const amount = parseFloat(numMatch[1].replace(/,/g, ''))
       if (isNaN(amount) || amount <= 0) continue

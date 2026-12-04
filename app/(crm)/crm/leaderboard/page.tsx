@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/app/lib/supabase'
@@ -13,6 +13,24 @@ export default function LeaderboardPage() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [myAgentId, setMyAgentId] = useState<string | null>(null)
   const [currentMonth] = useState(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }))
+
+  const fetchLeaderboard = useCallback(async () => {
+    const now = new Date()
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
+    const { data: leaderboardData } = await supabase
+      .rpc('get_discord_leaderboard', { month_start: startOfMonth })
+
+    const stats = (leaderboardData ?? []).map((row: any) => ({
+      id: row.agent_id ?? null,
+      full_name: row.agent_name,
+      mtdPolicies: Number(row.mtd_policies),
+      mtdAP: Number(row.mtd_ap),
+      alltimePolicies: Number(row.all_time_policies),
+      alltimeAP: Number(row.all_time_ap),
+    }))
+
+    setLeaderboard(stats)
+  }, [])
 
   useEffect(() => {
     const load = async () => {
@@ -31,67 +49,31 @@ export default function LeaderboardPage() {
 
       setMyAgentId(agentRecord?.id ?? null)
 
-      const now = new Date()
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
-
-      // Use security definer function to bypass RLS for leaderboard
-      const { data: leaderboardData } = await supabase
-        .rpc('get_leaderboard_data', { month_start: startOfMonth })
-
-      const stats = (leaderboardData ?? []).map((row: any) => ({
-        id: row.agent_id,
-        full_name: row.full_name,
-        agent_model: row.agent_model,
-        mtdPolicies: Number(row.mtd_policies),
-        mtdPremium: Number(row.mtd_premium),
-        activePolicies: Number(row.active_policies),
-        totalPolicies: Number(row.total_policies),
-        alltimePremium: Number(row.alltime_premium),
-      }))
-
-      setLeaderboard(stats)
+      await fetchLeaderboard()
       setLoading(false)
     }
     load()
-  }, [router])
+  }, [router, fetchLeaderboard])
 
-  // Real-time subscription for leaderboard
+  // Real-time subscription on discord_sales_records
   useEffect(() => {
     const channel = supabase
-      .channel('leaderboard-realtime')
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'crm_policies',
-      }, async () => {
-        const now = new Date()
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
-        const { data: leaderboardData } = await supabase
-          .rpc('get_leaderboard_data', { month_start: startOfMonth })
-        const stats = (leaderboardData ?? []).map((row: any) => ({
-          id: row.agent_id,
-          full_name: row.full_name,
-          agent_model: row.agent_model,
-          mtdPolicies: Number(row.mtd_policies),
-          mtdPremium: Number(row.mtd_premium),
-          activePolicies: Number(row.active_policies),
-          totalPolicies: Number(row.total_policies),
-          alltimePremium: Number(row.alltime_premium),
-        }))
-        setLeaderboard(stats)
-      })
+      .channel('discord-leaderboard-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'discord_sales_records' },
+        () => { fetchLeaderboard() }
+      )
       .subscribe()
 
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [])
+    return () => { supabase.removeChannel(channel) }
+  }, [fetchLeaderboard])
 
   if (loading) return <PageSkeleton />
 
-  const myRank = leaderboard.findIndex(a => a.id === myAgentId) + 1
-  const myStats = leaderboard.find(a => a.id === myAgentId)
-  const topPremium = leaderboard[0]?.mtdPremium ?? 0
+  const myRank = leaderboard.findIndex(a => a.id !== null && a.id === myAgentId) + 1
+  const myStats = leaderboard.find(a => a.id !== null && a.id === myAgentId)
+  const topMTD = leaderboard[0]?.mtdAP ?? 0
 
   return (
     <div>
@@ -124,12 +106,12 @@ export default function LeaderboardPage() {
               <div style={{ fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.08em' }}>MTD Policies</div>
             </div>
             <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '22px', fontWeight: '700', color: '#C9A96E' }}>${myStats.mtdPremium.toLocaleString()}</div>
+              <div style={{ fontSize: '22px', fontWeight: '700', color: '#C9A96E' }}>${myStats.mtdAP.toLocaleString()}</div>
               <div style={{ fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.08em' }}>MTD AP</div>
             </div>
             <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '22px', fontWeight: '700', color: '#C9A96E' }}>{myStats.activePolicies}</div>
-              <div style={{ fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Active Policies</div>
+              <div style={{ fontSize: '22px', fontWeight: '700', color: '#C9A96E' }}>${myStats.alltimeAP.toLocaleString()}</div>
+              <div style={{ fontSize: '11px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.08em' }}>All-Time AP</div>
             </div>
           </div>
         </div>
@@ -152,13 +134,13 @@ export default function LeaderboardPage() {
             </tr>
           </thead>
           <tbody>
-            {[...leaderboard].sort((a, b) => b.alltimePremium - a.alltimePremium).filter(a => a.alltimePremium > 0).slice(0, 10).map((agent, index) => {
-              const isMe = agent.id === myAgentId
-              const topAlltime = [...leaderboard].sort((a, b) => b.alltimePremium - a.alltimePremium)[0]?.alltimePremium ?? 0
-              const progress = topAlltime > 0 ? (agent.alltimePremium / topAlltime) * 100 : 0
+            {[...leaderboard].sort((a, b) => b.alltimeAP - a.alltimeAP).filter(a => a.alltimeAP > 0).slice(0, 10).map((agent, index) => {
+              const isMe = agent.id !== null && agent.id === myAgentId
+              const topAlltime = [...leaderboard].sort((a, b) => b.alltimeAP - a.alltimeAP)[0]?.alltimeAP ?? 0
+              const progress = topAlltime > 0 ? (agent.alltimeAP / topAlltime) * 100 : 0
               const rank = index + 1
               return (
-                <tr key={agent.id} style={{ backgroundColor: isMe ? '#2A2500' : 'transparent', borderTop: '1px solid #2D2D2D' }}>
+                <tr key={agent.id ?? agent.full_name} style={{ backgroundColor: isMe ? '#2A2500' : 'transparent', borderTop: '1px solid #2D2D2D' }}>
                   <td style={{ padding: '14px 16px' }}>
                     {rank === 1 ? <span style={{ fontSize: '22px' }}>🥇</span> : rank === 2 ? <span style={{ fontSize: '22px' }}>🥈</span> : rank === 3 ? <span style={{ fontSize: '22px' }}>🥉</span> : (
                       <div style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#2D2D2D', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '700', color: '#555' }}>{rank}</div>
@@ -181,14 +163,16 @@ export default function LeaderboardPage() {
                     </div>
                   </td>
                   <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                    <span style={{ fontSize: '16px', fontWeight: '800', color: '#C9A96E' }}>${agent.alltimePremium.toLocaleString()}</span>
+                    <span style={{ fontSize: '16px', fontWeight: '800', color: '#C9A96E' }}>${agent.alltimeAP.toLocaleString()}</span>
                   </td>
                   <td style={{ padding: '14px 16px', textAlign: 'center' }}>
-                    <span style={{ fontSize: '14px', fontWeight: '600', color: '#7A7A7A' }}>{agent.totalPolicies}</span>
+                    <span style={{ fontSize: '14px', fontWeight: '600', color: '#7A7A7A' }}>{agent.alltimePolicies}</span>
                   </td>
                   {isAdmin && (
                     <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                      <a href={`/crm/admin/agents/${agent.id}`} style={{ fontSize: '12px', color: '#C9A96E', fontWeight: '600', textDecoration: 'none' }}>View →</a>
+                      {agent.id && (
+                        <a href={`/crm/admin/agents/${agent.id}`} style={{ fontSize: '12px', color: '#C9A96E', fontWeight: '600', textDecoration: 'none' }}>View →</a>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -198,7 +182,7 @@ export default function LeaderboardPage() {
         </table>
       </div>
 
-      {/* Leaderboard Table */}
+      {/* MTD Leaderboard Table */}
       <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E1DA', overflow: 'hidden' }}>
         <div style={{ padding: '18px 24px', borderBottom: '1px solid #E5E1DA', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h2 style={{ fontSize: '15px', fontWeight: '700', color: '#1A1A1A' }}>
@@ -210,7 +194,7 @@ export default function LeaderboardPage() {
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ backgroundColor: '#F9F7F4' }}>
-              {['Rank', 'Agent', 'Model', 'MTD Policies', 'MTD AP', 'Active Policies', 'All-Time AP', 'Progress'].map(h => (
+              {['Rank', 'Agent', 'MTD Policies', 'MTD AP', 'Progress'].map(h => (
                 <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontSize: '11px', fontWeight: '700', color: '#7A7A7A', textTransform: 'uppercase', letterSpacing: '0.07em', borderBottom: '1px solid #E5E1DA', whiteSpace: 'nowrap' }}>
                   {h}
                 </th>
@@ -220,13 +204,13 @@ export default function LeaderboardPage() {
           </thead>
           <tbody>
             {leaderboard.map((agent, i) => {
-              const isMe = agent.id === myAgentId
-              const barWidth = topPremium > 0 ? Math.round((agent.mtdPremium / topPremium) * 100) : 0
+              const isMe = agent.id !== null && agent.id === myAgentId
+              const barWidth = topMTD > 0 ? Math.round((agent.mtdAP / topMTD) * 100) : 0
               const rank = i + 1
 
               return (
                 <tr
-                  key={agent.id}
+                  key={agent.id ?? agent.full_name}
                   style={{
                     borderBottom: i < leaderboard.length - 1 ? '1px solid #F0EDE8' : 'none',
                     backgroundColor: isMe ? '#FFFBF0' : 'transparent',
@@ -234,7 +218,7 @@ export default function LeaderboardPage() {
                 >
                   <td style={{ padding: '14px 16px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {rank === 1 && agent.mtdPremium > 0 ? <span style={{ fontSize: '20px' }}>🥇</span> : rank === 2 && agent.mtdPremium > 0 ? <span style={{ fontSize: '20px' }}>🥈</span> : rank === 3 && agent.mtdPremium > 0 ? <span style={{ fontSize: '20px' }}>🥉</span> : (
+                      {rank === 1 && agent.mtdAP > 0 ? <span style={{ fontSize: '20px' }}>🥇</span> : rank === 2 && agent.mtdAP > 0 ? <span style={{ fontSize: '20px' }}>🥈</span> : rank === 3 && agent.mtdAP > 0 ? <span style={{ fontSize: '20px' }}>🥉</span> : (
                         <div style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F0EDE8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '700', color: '#7A7A7A' }}>{rank}</div>
                       )}
                     </div>
@@ -252,25 +236,12 @@ export default function LeaderboardPage() {
                       </div>
                     </div>
                   </td>
-                  <td style={{ padding: '14px 16px' }}>
-                    <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: '600', textTransform: 'capitalize', backgroundColor: agent.agent_model === 'independent' ? '#EDE9FE' : '#FEF3C7', color: agent.agent_model === 'independent' ? '#5B21B6' : '#92400E' }}>
-                      {agent.agent_model}
-                    </span>
-                  </td>
                   <td style={{ padding: '14px 16px', fontSize: '15px', fontWeight: '700', color: '#2196F3' }}>
                     {agent.mtdPolicies}
                   </td>
                   <td style={{ padding: '14px 16px' }}>
-                    <span style={{ fontSize: '15px', fontWeight: '700', color: agent.mtdPremium > 0 ? '#9C27B0' : '#CCC' }}>
-                      ${agent.mtdPremium.toLocaleString()}
-                    </span>
-                  </td>
-                  <td style={{ padding: '14px 16px', fontSize: '14px', fontWeight: '600', color: '#27AE60' }}>
-                    {agent.activePolicies}
-                  </td>
-                  <td style={{ padding: '14px 16px' }}>
-                    <span style={{ fontSize: '14px', fontWeight: '700', color: agent.alltimePremium > 0 ? '#1A1A1A' : '#CCC' }}>
-                      ${agent.alltimePremium.toLocaleString('en-US', { minimumFractionDigits: 0 })}
+                    <span style={{ fontSize: '15px', fontWeight: '700', color: agent.mtdAP > 0 ? '#9C27B0' : '#CCC' }}>
+                      ${agent.mtdAP.toLocaleString()}
                     </span>
                   </td>
                   <td style={{ padding: '14px 16px', minWidth: '120px' }}>
@@ -281,9 +252,11 @@ export default function LeaderboardPage() {
                   </td>
                   {isAdmin && (
                     <td style={{ padding: '14px 16px' }}>
-                      <Link href={`/crm/admin/agents/${agent.id}`} style={{ fontSize: '12px', color: '#C9A96E', textDecoration: 'none', fontWeight: '600', whiteSpace: 'nowrap' }}>
-                        View →
-                      </Link>
+                      {agent.id && (
+                        <Link href={`/crm/admin/agents/${agent.id}`} style={{ fontSize: '12px', color: '#C9A96E', textDecoration: 'none', fontWeight: '600', whiteSpace: 'nowrap' }}>
+                          View →
+                        </Link>
+                      )}
                     </td>
                   )}
                 </tr>
